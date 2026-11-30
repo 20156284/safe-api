@@ -1,0 +1,24 @@
+{
+	"devices": {
+		"ios": "<iOS 模擬器 UDID>",
+		"android": "<Android AVD 名稱>"
+	},
+	"apps": {
+		"Demo": [
+			{ "device": "ios", "id": "com.example.demo" },
+			{ "device": "android", "id": "com.example.demo" }
+		]
+	},
+	"aliases": {
+		"設定頁": {
+			"app": "Demo",
+			"description": "啟動 App，進設定頁",
+			"steps": [
+				{ "launch": true },
+				{ "wait": 1500 },
+				{ "tap": { "identifier": "settingsTab" } },
+				{ "tap": { "text": "設定" } }
+			]
+		}
+	}
+}

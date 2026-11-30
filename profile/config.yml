@@ -1,0 +1,43 @@
+# omp-safe 的 --config 覆蓋層：優先級高於全局與專案配置
+# 關掉能繞過 safe_api 直接碰到正式資料的入口：終端、eval、瀏覽器、讀 URL、外部配置帶進來的 MCP
+tools:
+  xdev: false
+  restrictedFolders:
+    - ~/.config/safe-api
+    - ~/.omp
+    - ~/Library/Keychains
+bash:
+  enabled: false
+launch:
+  enabled: false
+eval:
+  py: false
+  js: false
+browser:
+  enabled: false
+computer:
+  enabled: false
+fetch:
+  enabled: false
+web_search:
+  enabled: false
+github:
+  enabled: false
+memory:
+  backend: off
+enabledProviders: []
+disabledProviders:
+  - claude
+  - claude-plugins
+  - codex
+  - cursor
+  - gemini
+  - opencode
+  - windsurf
+  - vscode
+  - mcp-json
+  - github
+  - agent-plugins
+  - omp-plugins
+  - ssh-json
+  - ssh-config

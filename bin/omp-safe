@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# 隔離啟動：獨立 profile（獨立登入、會話、MCP），只載入 safe_api 擴展（含 safe_mobile），工具白名單見 TOOLS
+# omp-safe audit：不調模型，列出實際可用工具並檢查有無越界
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
+PROFILE=safe-api
+PROFILE_DIR="$HOME/.omp/profiles/$PROFILE/agent"
+TOOLS="safe_api,safe_mobile,read,grep,glob,edit,write,todo"
+
+if [[ "${1:-}" == "audit" ]]; then
+	shift
+	exec bun "$ROOT/bin/audit.ts" "$TOOLS" "$@"
+fi
+
+for arg in "$@"; do
+	case "$arg" in
+	--cwd | --cwd=* | --profile | --profile=* | -e | --extension | --extension=* | --hook | --hook=* | --tools | --tools=* | --plugin-dir | --plugin-dir=*)
+		echo "omp-safe: 不支援 ${arg}（會改變隔離邊界）；請先 cd 到目標目錄再啟動" >&2
+		exit 2
+		;;
+	esac
+done
+
+mkdir -p "$PROFILE_DIR"
+[[ -f "$PROFILE_DIR/mcp.json" ]] || printf '{\n\t"mcpServers": {}\n}\n' >"$PROFILE_DIR/mcp.json"
+if ! bun -e 'process.exit(Object.keys((await Bun.file(process.argv[1]).json()).mcpServers ?? {}).length ? 1 : 0)' "$PROFILE_DIR/mcp.json"; then
+	echo "omp-safe: $PROFILE_DIR/mcp.json 配置了 MCP 伺服器，隔離失效；請清空 mcpServers" >&2
+	exit 1
+fi
+for f in .omp/mcp.json .omp/.mcp.json; do
+	if [[ -e "$f" ]]; then
+		echo "omp-safe: 目前目錄有 ${f}，專案級 MCP 會繞過隔離；請換目錄或移走該檔" >&2
+		exit 1
+	fi
+done
+
+export SAFE_API_ALWAYS_ON=1
+exec omp --profile "$PROFILE" \
+	--config "$ROOT/profile/config.yml" \
+	--trusted-extension "$ROOT/extension/index.ts" \
+	--tools "$TOOLS" \
+	--no-skills \
+	"$@"

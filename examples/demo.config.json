@@ -1,0 +1,83 @@
+{
+	"pseudonymKey": "file:~/project/safe-api/.tmp/demo/pseudonym.key",
+	"defaults": { "timeoutMs": 5000, "maxBytes": 1000000 },
+	"endpoints": {
+		"demo.employees": {
+			"description": "合成員工列表（分頁）",
+			"url": "http://127.0.0.1:47801/api/employees",
+			"auth": { "header": "Authorization", "prefix": "Bearer ", "secret": "file:~/project/safe-api/.tmp/demo/api.token" },
+			"query": {
+				"page": { "type": "integer", "min": 1, "max": 1000, "default": 1 },
+				"pageSize": { "type": "integer", "min": 1, "max": 100 },
+				"status": { "type": "string", "enum": ["active", "left"] }
+			},
+			"fields": {
+				"code": "keep",
+				"message": "keep",
+				"data.page": "keep",
+				"data.pageSize": "keep",
+				"data.total": "keep",
+				"data.list[].employeeId": "id:employee",
+				"data.list[].managerId": "id:employee",
+				"data.list[].deptCode": "id:dept",
+				"data.list[].name": { "type": "text", "stars": [2, 3] },
+				"data.list[].phone": "text",
+				"data.list[].remark": { "type": "text", "stars": 10 },
+				"data.list[].status": { "type": "keep", "enum": ["active", "left"] },
+				"data.list[].isManager": "keep",
+				"data.list[].leftAt": "keep",
+				"data.list[].tags[]": "text",
+				"data.list[].salary": "drop"
+			}
+		},
+		"demo.attendance": {
+			"description": "合成考勤記錄，employeeId 與 demo.employees 同一命名空間",
+			"url": "http://127.0.0.1:47801/api/attendance",
+			"auth": { "header": "Authorization", "prefix": "Bearer ", "secret": "file:~/project/safe-api/.tmp/demo/api.token" },
+			"query": { "date": { "type": "string", "pattern": "\\d{4}-\\d{2}-\\d{2}" } },
+			"fields": {
+				"[].employeeId": "id:employee",
+				"[].date": "keep",
+				"[].late": "keep",
+				"[].note": { "type": "text", "stars": 3 }
+			}
+		},
+		"demo.error": {
+			"description": "上游 500，錯誤體按 errorFields 脫敏",
+			"url": "http://127.0.0.1:47801/api/error",
+			"fields": { "code": "keep" },
+			"errorFields": { "code": "keep", "message": "text" }
+		},
+		"demo.errorPlain": {
+			"description": "上游 502 純文字，無 errorFields 只回狀態",
+			"url": "http://127.0.0.1:47801/api/error-plain",
+			"fields": { "code": "keep" }
+		},
+		"demo.slow": {
+			"description": "上游超時",
+			"url": "http://127.0.0.1:47801/api/slow",
+			"timeoutMs": 500,
+			"fields": { "code": "keep" }
+		},
+		"demo.notJson": {
+			"url": "http://127.0.0.1:47801/api/not-json",
+			"fields": { "code": "keep" }
+		},
+		"demo.mismatch": {
+			"description": "欄位型別與配置不符",
+			"url": "http://127.0.0.1:47801/api/mismatch",
+			"fields": { "data.name": "text" }
+		},
+		"demo.strict": {
+			"description": "未知欄位直接報錯",
+			"url": "http://127.0.0.1:47801/api/employees",
+			"auth": { "header": "Authorization", "prefix": "Bearer ", "secret": "file:~/project/safe-api/.tmp/demo/api.token" },
+			"unknownFields": "error",
+			"fields": { "code": "keep", "message": "keep", "data.total": "keep" }
+		},
+		"demo.redirect": {
+			"url": "http://127.0.0.1:47801/api/redirect",
+			"fields": { "code": "keep" }
+		}
+	}
+}

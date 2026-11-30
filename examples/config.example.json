@@ -1,0 +1,25 @@
+{
+	"pseudonymKey": "keychain:pseudonym-key",
+	"defaults": { "timeoutMs": 10000, "maxBytes": 5000000, "textStars": [2, 3] },
+	"endpoints": {
+		"hr.employees": {
+			"description": "員工列表（示例，按真實欄位改寫）",
+			"url": "https://api.example.com/v1/employees",
+			"auth": { "header": "Authorization", "prefix": "Bearer ", "secret": "keychain:prod-token" },
+			"query": {
+				"page": { "type": "integer", "min": 1, "max": 1000, "default": 1 },
+				"pageSize": { "type": "integer", "min": 1, "max": 50, "default": 20 }
+			},
+			"fields": {
+				"code": "keep",
+				"data.total": "keep",
+				"data.list[].id": "id:employee",
+				"data.list[].managerId": "id:employee",
+				"data.list[].name": "text",
+				"data.list[].remark": { "type": "text", "stars": 10 },
+				"data.list[].status": { "type": "keep", "enum": [0, 1] }
+			},
+			"errorFields": { "code": "keep", "message": "text" }
+		}
+	}
+}

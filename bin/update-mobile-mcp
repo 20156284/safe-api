@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# 把原版 Mobile MCP 升到 npm 最新版，然後在 iOS 模擬器、Android 模擬器上跑完整驗收；任何一項失敗就回退 bun.lock
+# 用法：bin/update-mobile-mcp [--test]（--test：版本沒變也照樣測一遍）
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$(realpath "$0")")/.." && pwd)"
+cd "$ROOT"
+IOS_UDID=87FA193C-AD31-46F6-846E-3695864F99F2
+AVD=safe_mobile_test
+SDK="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
+ADB="$SDK/platform-tools/adb"
+PKG=@mobilenext/mobile-mcp
+
+version() { bun -e "console.log((await Bun.file('node_modules/$PKG/package.json').json()).version)"; }
+
+BACKUP="$ROOT/.tmp/update-mobile"
+mkdir -p "$BACKUP"
+cp bun.lock "$BACKUP/bun.lock"
+old="$(version)"
+bun update "$PKG" >/dev/null
+new="$(version)"
+if [[ "$old" == "$new" && "${1:-}" != "--test" ]]; then
+	echo "mobile-mcp 已是最新 ${new}，不需要測試"
+	rm -rf "$BACKUP"
+	exit 0
+fi
+echo "mobile-mcp ${old} → ${new}，開始驗收"
+
+started_emulator=""
+cleanup() {
+	"$ADB" -s emulator-5554 shell am clear-debug-app >/dev/null 2>&1 || true
+	"$ADB" -s emulator-5554 shell rm -f /data/local/tmp/chrome-command-line >/dev/null 2>&1 || true
+	[[ -n "$started_emulator" ]] && "$ADB" -s emulator-5554 emu kill >/dev/null 2>&1 || true
+	pkill -f 'mobilecli-darwin-arm64 daemon' 2>/dev/null || true
+}
+rollback() {
+	echo "驗收失敗：回退到 ${old}（失敗現場留在 .tmp/mobile-*）" >&2
+	cp "$BACKUP/bun.lock" bun.lock
+	bun install --frozen-lockfile >/dev/null
+	cleanup
+	exit 1
+}
+trap rollback ERR
+
+xcrun simctl list devices booted | grep -q "$IOS_UDID" || xcrun simctl boot "$IOS_UDID"
+if ! "$ADB" devices | grep -q '^emulator-5554'; then
+	nohup "$SDK/emulator/emulator" -avd "$AVD" -no-window -no-audio -no-snapshot-save -no-boot-anim >/dev/null 2>&1 &
+	started_emulator=1
+	"$ADB" -s emulator-5554 wait-for-device
+	until [[ "$("$ADB" -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; do sleep 2; done
+fi
+# Chrome 首次啟動引導會擋住合成頁面
+"$ADB" -s emulator-5554 shell 'echo "_ --disable-fre --no-default-browser-check --no-first-run" > /data/local/tmp/chrome-command-line'
+"$ADB" -s emulator-5554 shell am set-debug-app --persistent com.android.chrome >/dev/null
+
+bunx tsc --noEmit -p .
+for platform in ios android; do
+	bun test/mobile-daemon.ts "$platform"
+	bun test/mobile-e2e.ts "$platform"
+done
+bin/omp-safe audit
+
+trap - ERR
+cleanup
+rm -rf "$BACKUP" .tmp/mobile-test .tmp/mobile-e2e-ios .tmp/mobile-e2e-android
+echo "PASS mobile-mcp $new 驗收通過，已採用"

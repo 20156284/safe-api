@@ -1,0 +1,25 @@
+{
+	"name": "safe-api",
+	"version": "0.1.0",
+	"private": true,
+	"description": "OMP 本機脫敏外掛：只透過預先配置的唯讀接口取資料，由獨立 broker 進程脫敏後交給 OMP。",
+	"license": "MIT",
+	"repository": "github:20156284/safe-api",
+	"type": "module",
+	"omp": {
+		"extensions": ["./extension/index.ts"]
+	},
+	"scripts": {
+		"check": "tsc --noEmit -p .",
+		"verify": "bun test/verify.ts",
+		"e2e": "bash test/e2e.sh",
+		"update-mobile": "bin/update-mobile-mcp"
+	},
+	"devDependencies": {
+		"@types/bun": "latest",
+		"typescript": "^5.9.0"
+	},
+	"dependencies": {
+		"@mobilenext/mobile-mcp": "latest"
+	}
+}
