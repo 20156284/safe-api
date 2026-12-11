@@ -6,7 +6,7 @@ import { readLines } from "./lines";
 import { McpChild } from "./mcp";
 import { type Alias, DEFAULT_MOBILE_CONFIG_PATH, isDirection, loadMobileConfig, type MobileApp, type MobileConfig } from "./mobile-config";
 import { isObject } from "./mask";
-import { buildScreen, findCenter, fingerprint, parseElements, type RawElement, type Screen } from "./screen";
+import { buildScreen, center, findCenter, fingerprint, parseElements, type RawElement, type Screen, sameElement } from "./screen";
 
 const MCP_ENTRY = join(import.meta.dir, "..", "node_modules", "@mobilenext", "mobile-mcp", "lib", "index.js");
 const FOREGROUND = /\(([A-Za-z0-9_.-]+)\)(?:, activity: [^\n]*)?$/;
@@ -121,18 +121,16 @@ async function settledElements(app: MobileApp): Promise<RawElement[]> {
 	return previous;
 }
 
-/** 臨時 ID 只對最近一次 screen 有效；點擊前重讀畫面，App 或內容變了就拒絕。 */
+/** 臨時 ID 只對最近一次 screen 有效；點擊前重讀畫面，目標元素不在原處（換了內容或位置）就拒絕，別處在動（跑馬燈、輪播）不管。 */
 async function tap(id: unknown): Promise<Record<string, unknown>> {
 	const target = typeof id === "string" && current?.screen.token === id.split(".")[0] ? current : undefined;
 	if (!target) throw new SafeError("STALE_ID");
-	const point = target.screen.centers.get(id as string);
-	if (!point) throw new SafeError("ID_UNKNOWN");
+	const element = target.screen.targets.get(id as string);
+	if (!element) throw new SafeError("ID_UNKNOWN");
 	current = undefined;
 	await requireForeground(target.app);
-	if (fingerprint(target.app.id, parseElements(await listElements(target.app))) !== target.screen.fingerprint) {
-		throw new SafeError("SCREEN_CHANGED");
-	}
-	await mcp().call("mobile_click_on_screen_at_coordinates", { device: target.app.device, ...point });
+	if (!parseElements(await listElements(target.app)).some(e => sameElement(e, element))) throw new SafeError("SCREEN_CHANGED");
+	await mcp().call("mobile_click_on_screen_at_coordinates", { device: target.app.device, ...center(element) });
 	return { tapped: id };
 }
 
@@ -150,6 +148,8 @@ async function runAlias(config: MobileConfig, alias: Alias): Promise<Record<stri
 		} else {
 			await requireForeground(app);
 			const point = findCenter(parseElements(await listElements(app)), step.tap);
+			// 可選步驟給時有時無的彈窗：找不到就跳過
+			if (!point && step.optional) continue;
 			if (!point) throw new SafeError("ALIAS_STEP_FAILED", `${alias.name}#${i + 1}`);
 			await mcp().call("mobile_click_on_screen_at_coordinates", { device: app.device, ...point });
 		}

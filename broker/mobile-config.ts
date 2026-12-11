@@ -22,9 +22,12 @@ export interface AppTargets {
 
 export type AliasStep =
 	| { launch: true }
-	| { tap: { identifier: string } | { text: string } }
+	| { tap: TapTarget; optional: boolean }
 	| { swipe: Direction }
 	| { wait: number };
+
+/** 按標識、文字，或按 screen 裡的角色加序號（從 1 數，給沒有文字和標識的圖標鈕） */
+export type TapTarget = { identifier: string } | { text: string } | { role: string; index: number };
 
 export interface Alias {
 	name: string;
@@ -84,8 +87,11 @@ function parseStep(step: unknown, where: string): AliasStep {
 	if (isDirection(step.swipe)) return { swipe: step.swipe };
 	if (typeof step.wait === "number" && step.wait > 0 && step.wait <= MAX_WAIT_MS) return { wait: step.wait };
 	if (isObject(step.tap)) {
-		if (typeof step.tap.identifier === "string") return { tap: { identifier: step.tap.identifier } };
-		if (typeof step.tap.text === "string") return { tap: { text: step.tap.text } };
+		const { identifier, text, role, index } = step.tap;
+		const optional = step.optional === true;
+		if (typeof identifier === "string") return { tap: { identifier }, optional };
+		if (typeof text === "string") return { tap: { text }, optional };
+		if (typeof role === "string" && Number.isInteger(index) && (index as number) >= 1) return { tap: { role, index: index as number }, optional };
 	}
 	throw new SafeError("CONFIG_INVALID", where);
 }

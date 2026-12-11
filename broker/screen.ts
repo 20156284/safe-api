@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { SafeError } from "./errors";
 import { isObject } from "./mask";
+import type { TapTarget } from "./mobile-config";
 
 export interface RawElement {
 	type: string;
@@ -33,9 +34,9 @@ export interface ScreenElement {
 
 export interface Screen {
 	token: string;
-	fingerprint: string;
 	elements: ScreenElement[];
-	centers: Map<string, { x: number; y: number }>;
+	/** 臨時 ID → 原始元素，含原文，只在本進程比對 */
+	targets: Map<string, RawElement>;
 }
 
 const LIST_PREFIX = "Found these elements on screen: ";
@@ -117,14 +118,20 @@ export function fingerprint(app: string, elements: RawElement[]): string {
 	return createHash("sha256").update(JSON.stringify([app, elements])).digest("hex");
 }
 
+/** 同一個元素：類型、文字、標識和位置都沒變；選中、焦點等狀態變了不算 */
+export function sameElement(a: RawElement, b: RawElement): boolean {
+	const identity = ({ type, text, label, name, identifier, rect }: RawElement) => JSON.stringify([type, text, label, name, identifier, rect]);
+	return identity(a) === identity(b);
+}
+
 export function buildScreen(app: string, raw: RawElement[], masked: boolean): Screen {
 	const token = randomBytes(3).toString("hex");
-	const centers = new Map<string, { x: number; y: number }>();
+	const targets = new Map<string, RawElement>();
 	const elements = raw
 		.filter(el => el.rect.width > 0 && el.rect.height > 0)
 		.map((el, i): ScreenElement => {
 			const id = `${token}.${i + 1}`;
-			centers.set(id, center(el));
+			targets.set(id, el);
 			const shown = el.text ?? el.label ?? el.name;
 			const elementRole = role(el.type);
 			const state = [
@@ -147,7 +154,7 @@ export function buildScreen(app: string, raw: RawElement[], masked: boolean): Sc
 				...(state.length ? { state } : {}),
 			};
 		});
-	return { token, fingerprint: fingerprint(app, raw), elements, centers };
+	return { token, elements, targets };
 }
 
 function role(type: string): string {
@@ -162,14 +169,26 @@ function safeKey(el: RawElement): string | undefined {
 	return [el.text, el.label, el.name, el.value].includes(key) ? undefined : key;
 }
 
-/** 別名步驟按配置裡的 accessibility ID 或文字在本機找元素，原文不出本進程。 */
-export function findCenter(raw: RawElement[], target: { identifier: string } | { text: string }): { x: number; y: number } | undefined {
-	const el = raw.find(e =>
-		"identifier" in target ? e.identifier === target.identifier : [e.text, e.label, e.name].includes(target.text),
-	);
+/**
+ * 別名步驟按配置裡的 accessibility ID 或文字在本機找元素，原文不出本進程。
+ * 文字先整段比對，沒有再比對各行：Flutter 合併語義後標籤是「我的\n第 5 个标签，共 5 个」這樣多行。
+ * 角色加序號按 screen 給出的順序數，和工人看到的一致。
+ */
+export function findCenter(raw: RawElement[], target: TapTarget): { x: number; y: number } | undefined {
+	if ("identifier" in target) {
+		const el = raw.find(e => e.identifier === target.identifier);
+		return el && center(el);
+	}
+	if ("role" in target) {
+		const el = raw.filter(e => e.rect.width > 0 && e.rect.height > 0 && role(e.type) === target.role)[target.index - 1];
+		return el && center(el);
+	}
+	const texts = (e: RawElement) => [e.text, e.label, e.name].filter((t): t is string => typeof t === "string");
+	const el =
+		raw.find(e => texts(e).includes(target.text)) ?? raw.find(e => texts(e).some(t => t.split("\n").includes(target.text)));
 	return el && center(el);
 }
 
-function center({ rect }: RawElement): { x: number; y: number } {
+export function center({ rect }: RawElement): { x: number; y: number } {
 	return { x: Math.round(rect.x + rect.width / 2), y: Math.round(rect.y + rect.height / 2) };
 }
