@@ -172,7 +172,7 @@ function safeKey(el: RawElement): string | undefined {
 /**
  * 別名步驟按配置裡的 accessibility ID 或文字在本機找元素，原文不出本進程。
  * 文字先整段比對，沒有再比對各行：Flutter 合併語義後標籤是「我的\n第 5 个标签，共 5 个」這樣多行。
- * 角色加序號按 screen 給出的順序數，和工人看到的一致。
+ * 角色加序號按 screen 給出的順序數，和工人看到的一致；彈窗疊在頁面上，關閉鈕常是倒數第一個，用 -1。
  */
 export function findCenter(raw: RawElement[], target: TapTarget): { x: number; y: number } | undefined {
 	if ("identifier" in target) {
@@ -180,7 +180,9 @@ export function findCenter(raw: RawElement[], target: TapTarget): { x: number; y
 		return el && center(el);
 	}
 	if ("role" in target) {
-		const el = raw.filter(e => e.rect.width > 0 && e.rect.height > 0 && role(e.type) === target.role)[target.index - 1];
+		const el = raw
+			.filter(e => e.rect.width > 0 && e.rect.height > 0 && role(e.type) === target.role)
+			.at(target.index > 0 ? target.index - 1 : target.index);
 		return el && center(el);
 	}
 	const texts = (e: RawElement) => [e.text, e.label, e.name].filter((t): t is string => typeof t === "string");

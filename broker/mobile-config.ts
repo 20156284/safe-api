@@ -26,7 +26,7 @@ export type AliasStep =
 	| { swipe: Direction }
 	| { wait: number };
 
-/** 按標識、文字，或按 screen 裡的角色加序號（從 1 數，給沒有文字和標識的圖標鈕） */
+/** 按標識、文字，或按 screen 裡的角色加序號（從 1 數，負數倒數，-1 是最後一個；給沒有文字和標識的圖標鈕） */
 export type TapTarget = { identifier: string } | { text: string } | { role: string; index: number };
 
 export interface Alias {
@@ -91,7 +91,7 @@ function parseStep(step: unknown, where: string): AliasStep {
 		const optional = step.optional === true;
 		if (typeof identifier === "string") return { tap: { identifier }, optional };
 		if (typeof text === "string") return { tap: { text }, optional };
-		if (typeof role === "string" && Number.isInteger(index) && (index as number) >= 1) return { tap: { role, index: index as number }, optional };
+		if (typeof role === "string" && Number.isInteger(index) && index !== 0) return { tap: { role, index: index as number }, optional };
 	}
 	throw new SafeError("CONFIG_INVALID", where);
 }

@@ -132,7 +132,7 @@ OMP ──safe_mobile{action, app, id, direction, alias}──▶ extension/mobi
 | `screen` | `app` | 元素清單：`role`、`x/y/w/h`、臨時 `id`、狀態；脫敏開啟時文字只給字數 `chars`，輸入框連字數都不給，`key` 只保留開發者寫的 accessibility ID（純 ASCII 代碼名，與可見文字相同或含 5 位以上數字的丟掉） |
 | `tap` | `id` | 只收最近一次 `screen` 的 ID；點擊前重讀畫面，ID 過期回 `STALE_ID`，目標元素換了內容或位置回 `SCREEN_CHANGED`（別處在動不管），App 切走回 `APP_NOT_FOREGROUND`，都要求重新 `screen` |
 | `swipe` | `app`、`direction` | 在指定 App 前台時滑動（up/down/left/right） |
-| `alias` | `alias` | 執行本機配置的步驟（`launch`、`tap` 按 `identifier`、`text`（整段或其中一行）或 `role`＋`index`（screen 裡該角色的第幾個，從 1 數）、`swipe`、`wait`；`tap` 加 `"optional": true` 時找不到就跳過），原文比對只在本機做 |
+| `alias` | `alias` | 執行本機配置的步驟（`launch`、`tap` 按 `identifier`、`text`（整段或其中一行）或 `role`＋`index`（screen 裡該角色的第幾個，從 1 數，負數倒數，`-1` 是最後一個）、`swipe`、`wait`；`tap` 加 `"optional": true` 時找不到就跳過），原文比對只在本機做 |
 
 - 脫敏跟 `/ompsafe` 同一個開關：開啟時 OMP 只看 UI 結構和交互，不看內容，不需要按頁面配置；關閉時文字原樣給。`omp-safe` 隔離會話固定開啟。
 - 只接受配置裡的裝置，而且必須是模擬器（Mobile MCP 回報為 `simulator`／`emulator`），配置成實機會回 `DEVICE_NOT_SIMULATOR`。同一個 App 可以配成陣列（iOS、Android 各一項），每次調用按順序取第一台在線的模擬器，所以名字只有一個。
