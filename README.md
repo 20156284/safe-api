@@ -79,9 +79,9 @@ omp plugin upgrade safe-api                      # 之後隨時拉最新版
 
 - 安裝後主 profile 即載入，所有專案預設關閉。
 - 在 OMP 裡輸入 `/ompsafe` 選 on/off，或直接 `/ompsafe on`、`/ompsafe off`、`/ompsafe status`。狀態列顯示 `safe:on` / `safe:off`。
-- 開關記在 `~/.config/safe-api/projects.json`（不寫進專案），按會話目錄生效，子目錄跟隨上層專案。`omp-safe` 隔離會話固定開啟。
+- 開關記在 `~/.config/safe-api/projects.json`（不寫進專案），按會話目錄生效，子目錄繼承上層設定，明確開關只影響該目錄及其下層。狀態檔損壞時保護輸出並拒絕覆寫。`omp-safe` 隔離會話固定開啟。
 - 開啟後怎麼處理工具結果：
-  - MCP 工具、讀 URL、帶 `curl`／`wget`／`http://` 的 bash 或 eval 的結果：其中的 JSON 字串整欄換假字，純字母枚舉值（`active`、`PENDING`）和日期保留；5 位以上整數和 4 位以上數字字串換成一致的假 ID；鍵名不變。JSON 以外的 `key="值"`（例如原版 Mobile MCP 預設輸出的 `text="…" label="…"`）同樣整欄換假。
+  - MCP 工具、讀 URL、帶 `curl`／`wget`／`http://` 的 bash 或 eval 的結果：其中的 JSON 字串整欄換假字，常見敏感欄位（如 password、token、name）直接隱藏，其他純字母枚舉值（`active`、`PENDING`）和日期保留；5 位以上整數和 4 位以上數字字串換成一致的假 ID；鍵名不變。JSON 以外的 `key="值"`（例如原版 Mobile MCP 預設輸出的 `text="…" label="…"`）同樣整欄換假。
   - 其他文本（含 read／grep 讀本機檔案）：只替換手機號、身份證、銀行卡（Luhn 校驗）、郵箱、JWT、`Bearer` 令牌、`Authorization`／`Cookie` 等標頭值，普通程式碼不受影響。
   - 圖片（例如瀏覽器截圖）直接移除。
   - 脫敏失敗（配置或 pseudonym key 不可用）就隱藏整個結果，只回錯誤碼。
@@ -115,6 +115,11 @@ omp plugin upgrade safe-api                      # 之後隨時拉最新版
 
 工具白名單：`safe_api, safe_mobile, read, grep, glob, edit, write, todo`。`read`/`grep` 仍能讀工作目錄的檔案，請不要在含正式資料匯出檔、`.env` 正式憑證的目錄裡啟動。
 
+**5T 與 8T 的獨立診斷**
+
+- 在已配置的五區工作目錄或對應 Bot，`safe_mobile` 只傳 `{"action":"deviceStatus"}`。不用領模擬器。只認本機私有 `~/.config/safe-api/test-phones.json` 的兩個裝置摘要與 USB 型號，未綁定不自動配對。回覆僅含別名和狀態。`ready` 表示已連線且 ADB 已授權，只有 `unauthorized` 才表示未授權。
+- 留在原授權目錄。舊會話可依 `flutter-ui-check` 使用內建 `broker/device_probe.py --status`。僅在明確授權獨占離線自檢時，才用同一工具的 `--self-test`。只有一台需要補測時，僅將最後的參數改成 `--self-test-5t` 或 `--self-test-8t`，不重跑已通過的裝置。需本機 macOS、JDK 17、Android SDK 35 與 Build Tools 35.0.0。工具逐台檢查空閒狀態，臨時編譯、安裝、啟動、核對前景並移除自己的無權限樣本。不能指定 APK、裝置、網址或業務包名。自檢通過不代表業務功能通過。
+
 `safe_mobile`：操作模擬器上的 App
 
 ```
@@ -127,17 +132,27 @@ OMP ──safe_mobile{action, app, id, direction, alias}──▶ extension/mobi
 
 | action | 參數 | 效果 |
 | --- | --- | --- |
-| `list` | 無 | 已配置的 App 與別名名稱 |
+| `list` | 可選 `repo` | 選倉並取得 App、別名、領用資訊。切倉前歸還裝置。 |
+| `iosClaim` | 無 | 在已選的工作區倉庫建立本會話獨占的全新普通 iPhone 模擬器。只提供 Safari，不接管現有裝置。 |
+| `openLocal` | `url` | 用這台模擬器的 Safari 開啟本機 HTTP 測試頁。主機限 127.0.0.1 或 localhost，顯式埠號 1024 至 65535。 |
+| `rotate` | `orientation` | Safari 在前景時切至 `portrait` 或 `landscape`，回讀確認方向。舊元素 ID 隨即失效。 |
+| `iosRelease` | 無 | 回收本會話建立的測試機，連同其測試資料一併移除。 |
 | `launch` | `app` | 啟動配置裡的 App |
-| `screen` | `app` | 元素清單：`role`、`x/y/w/h`、臨時 `id`、狀態；脫敏開啟時文字只給字數 `chars`，輸入框連字數都不給，`key` 只保留開發者寫的 accessibility ID（純 ASCII 代碼名，與可見文字相同或含 5 位以上數字的丟掉） |
+| `screen` | `app` | 僅回角色、位置、大小、狀態、臨時 ID、當頁匿名 key。已知非輸入控件可回字數。 |
 | `tap` | `id` | 只收最近一次 `screen` 的 ID；點擊前重讀畫面，ID 過期回 `STALE_ID`，目標元素換了內容或位置回 `SCREEN_CHANGED`（別處在動不管），App 切走回 `APP_NOT_FOREGROUND`，都要求重新 `screen` |
 | `swipe` | `app`、`direction` | 在指定 App 前台時滑動（up/down/left/right） |
-| `alias` | `alias` | 執行本機配置的步驟（`launch`、`tap` 按 `identifier`、`text`（整段或其中一行）或 `role`＋`index`（screen 裡該角色的第幾個，從 1 數，負數倒數，`-1` 是最後一個）、`swipe`、`wait`；`tap` 加 `"optional": true` 時找不到就跳過），原文比對只在本機做 |
+| `alias` | `alias` | 使用 list 的本次別名 ID。只執行已知且獲授權的步驟。 |
+| `longPress`、`doubleTap` | `id` | 重新核對最新畫面的元素後長按或雙擊。 |
+| `back` | `app` | Android 返回鍵。 |
+| `type` | `app`、`inputRef` | 工作區 App 已聚焦的輸入框，只用合成測試值，不自動送出。輸入可能出現在本機程序參數，勿使用正式憑證。 |
 
-- 脫敏跟 `/ompsafe` 同一個開關：開啟時 OMP 只看 UI 結構和交互，不看內容，不需要按頁面配置；關閉時文字原樣給。`omp-safe` 隔離會話固定開啟。
+- safe_mobile 固定脫敏。原始 UI 資料只在本機比對。其他工具另按各自設定處理。
+- 模擬器池的本機配置放在 `~/.config/safe-api/workspaces.json`，例如 `{"/absolute/workspace":{"project":{"alias":"demo","labels":[]}}}`。換機更新根路徑及本機配置。可指定 id 鎖定 Android 包名，未指定時讀 debug output-metadata.json。labels 只列可公開的安全別名，步驟從 aliases/demo.json 讀取。輸入值放在同一設定目錄的 inputs/對照名.json，檔案權限設為 600。多層子倉使用 encodeURIComponent(工作區名 + "/" + 相對倉路徑) 作檔名，讓副本與原倉分開。
+- Android 用回傳的 pool 執行 `node <pool> claim --pid <pid> --who <who>`，再 list 核對 serial。用後 `node <pool> release <serial> --pid <pid> --who <who>`。同一個 OMP 會話共用同一台模擬器。專用模擬器可明確指定 SAFE_MOBILE_CONFIG，禁止由靜態配置接管池中裝置。
+- 工作區測 iPhone Safari 時，先 `list` 選倉，不領 Android。依次執行 `iosClaim`、`openLocal`、`screen`（`app` 填 `Safari`），用臨時 ID 操作。轉屏後重新 `screen`。測試頁只用本地合成資料，不在網址放憑證。開啟成功代表已切到 Safari，頁面是否就緒需另驗。完成或受阻時都要 `iosRelease`。若會話看不到新動作，用新 OMP 進程載入擴展。
 - 只接受配置裡的裝置，而且必須是模擬器（Mobile MCP 回報為 `simulator`／`emulator`），配置成實機會回 `DEVICE_NOT_SIMULATOR`。同一個 App 可以配成陣列（iOS、Android 各一項），每次調用按順序取第一台在線的模擬器，所以名字只有一個。
-- 不提供截圖、存圖、錄影、裝置日誌、完整元素樹、輸入文字、任意 URL 或原始命令。截圖遮罩留到第二版。
-- 錯誤只回固定代碼：`CONFIG_MISSING`、`CONFIG_INVALID`、`APP_NOT_CONFIGURED`、`ALIAS_NOT_CONFIGURED`、`ALIAS_STEP_FAILED: <別名>#<步驟>`、`DEVICE_UNAVAILABLE`、`DEVICE_NOT_SIMULATOR`、`APP_NOT_FOREGROUND`、`STALE_ID`、`ID_UNKNOWN`、`SCREEN_CHANGED`、`MOBILE_PARSE_FAILED`、`MOBILE_TOOL_FAILED`、`MOBILE_TIMEOUT`、`MOBILE_UNAVAILABLE`、`REQUEST_INVALID`、`INTERNAL`。
+- 不回傳原圖、裝置日誌、剪貼簿或完整元素樹。禁止任意命令和原文輸入，開啟網址只接受上述本機測試頁。
+- 錯誤只回固定代碼。APP_WINDOW_UNCONFIRMED 代表無法辨識唯一視窗，請核對前台。逾時後先查操作結果，避免重複送出。STALE_ID 或 SCREEN_CHANGED 時重新讀取畫面，APP_NOT_FOREGROUND 時先核對目標。
 
 配置第一個 App
 
@@ -149,8 +164,8 @@ OMP ──safe_mobile{action, app, id, direction, alias}──▶ extension/mobi
 啟動與停用
 
 - 隔離會話：在工作目錄執行 `omp-safe`，固定脫敏；`omp-safe audit` 會確認 `safe_mobile` 已暴露、原版 Mobile MCP 沒有暴露。
-- 平常的 omp 會話：擴展已透過軟連結載入，`safe_api`、`safe_mobile` 都是常駐頂層工具（不藏在 `xd://` 裡），`safe_mobile` 跟 `/ompsafe on|off` 走；改了擴展要重開 omp 才生效。
-- 停用某個 App 或別名：從 `mobile.json` 刪掉；整個停用：刪掉 `mobile.json`（之後調用只回 `CONFIG_MISSING`）。不要把原版 Mobile MCP 另外加進任何 `mcp.json`，那樣 OMP 會直接拿到原文。
+- 平常的 omp 會話：擴展已透過軟連結載入，`safe_api`、`safe_mobile` 都是常駐頂層工具（不藏在 `xd://` 裡），`safe_mobile` 始終脫敏；改了擴展要重開 omp 才生效。
+- 停用某個 App 或別名：從 `mobile.json` 刪掉；同時停用靜態配置和工作區配置需移除 `mobile.json` 和 `workspaces.json`（之後調用只回 `CONFIG_MISSING`）。不要把原版 Mobile MCP 另外加進任何 `mcp.json`，那樣 OMP 會直接拿到原文。
 
 升級原版 Mobile MCP
 
@@ -187,4 +202,4 @@ bin/omp-safe audit       # 隔離會話實際暴露的工具
 - `/ompsafe` 只改交給模型和寫進會話的結果；工具執行過程中終端畫面的實時輸出仍是原文（只在本機螢幕上）。
 - bash 是否按 JSON 處理靠命令裡的 `curl`／`wget`／`http://` 等字樣判斷；用腳本間接請求時只做格式識別。
 - `safe_mobile` 脫敏時多個元素可能同角色、同字數（例如兩個 3 個字的按鈕），只能靠座標或 `key` 區分；App 給關鍵控件加 accessibility ID 會好用很多。
-- 字數本身會透露原文長度；瀏覽器、系統元件把 accessibility ID 設成與文字不同的人名時（少見），`key` 仍可能帶出原文。
+- 字數可能透露文字長度。key 僅是本次畫面內的序號。池內 Android App 的 screen、type 都透過 Mobile MCP 的 raw 格式在本機辨識空白輸入框，只取能確認歸屬的單一視窗。每次操作前核對前台與裝置，輸入前另查唯一可見且啟用的焦點。無法核對時不輸入。Flutter 內公開測試值優先走 Marionette enter_text(key, input)，不可傳入本機私密值。

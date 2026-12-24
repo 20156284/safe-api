@@ -12,6 +12,9 @@ export class McpChild {
 	#proc: Subprocess<"pipe", "pipe", "ignore">;
 	#pending = new Map<number, Pending>();
 	#nextId = 0;
+	#closed = false;
+
+	get alive() { return !this.#closed && this.#proc.exitCode === null; }
 	#ready: Promise<void>;
 
 	constructor(command: string[], env: Record<string, string>) {
@@ -24,7 +27,7 @@ export class McpChild {
 		}).then(() => this.#send({ jsonrpc: "2.0", method: "notifications/initialized" }));
 	}
 
-	/** 只回傳文本結果；MCP 報錯時丟固定錯誤碼，不帶原文。 */
+	/** 只返回固定错误码，避免原始报错携带设备数据。 */
 	async call(name: string, args: Record<string, unknown>): Promise<string> {
 		await this.#ready;
 		const result = await this.#request("tools/call", { name, arguments: args });
@@ -36,7 +39,8 @@ export class McpChild {
 	}
 
 	kill(): void {
-		this.#proc.kill();
+		if (!this.#closed) this.#proc.kill();
+		this.#closed = true;
 	}
 
 	#send(message: object): void {
@@ -45,10 +49,12 @@ export class McpChild {
 	}
 
 	#request(method: string, params: object): Promise<unknown> {
+		if (!this.alive) return Promise.reject(new SafeError("MOBILE_UNAVAILABLE"));
 		const id = ++this.#nextId;
 		const { promise, resolve, reject } = Promise.withResolvers<unknown>();
 		const timer = setTimeout(() => {
 			this.#pending.delete(id);
+			this.kill();
 			reject(new SafeError("MOBILE_TIMEOUT"));
 		}, CALL_TIMEOUT_MS);
 		this.#pending.set(id, {
@@ -61,14 +67,26 @@ export class McpChild {
 				reject(error);
 			},
 		});
-		this.#send({ jsonrpc: "2.0", id, method, params });
+		try {
+			this.#send({ jsonrpc: "2.0", id, method, params });
+		} catch {
+			this.#pending.get(id)?.reject(new SafeError("MOBILE_UNAVAILABLE"));
+			this.#pending.delete(id);
+			this.kill();
+		}
 		return promise;
 	}
 
 	async #pump(): Promise<void> {
-		for await (const line of readLines(this.#proc.stdout)) this.#dispatch(line);
-		for (const pending of this.#pending.values()) pending.reject(new SafeError("MOBILE_UNAVAILABLE"));
-		this.#pending.clear();
+		try {
+			for await (const line of readLines(this.#proc.stdout)) this.#dispatch(line);
+		} catch {
+			// 連線中斷後不重送動作。
+		} finally {
+			this.kill();
+			for (const pending of this.#pending.values()) pending.reject(new SafeError("MOBILE_UNAVAILABLE"));
+			this.#pending.clear();
+		}
 	}
 
 	#dispatch(line: string): void {
@@ -82,7 +100,8 @@ export class McpChild {
 		const pending = this.#pending.get(message.id);
 		if (!pending) return;
 		this.#pending.delete(message.id);
-		if ("error" in message) pending.reject(new SafeError("MOBILE_TOOL_FAILED"));
-		else pending.resolve(message.result);
+		if ("error" in message) {
+			pending.reject(new SafeError("MOBILE_TOOL_FAILED"));
+		} else pending.resolve(message.result);
 	}
 }

@@ -14,6 +14,7 @@ const PATTERNS: [RegExp, (faker: Faker, match: string, ...groups: string[]) => s
 	[/(?<!\d)1[3-9]\d{9}(?!\d)/g, (faker, m) => String(faker.id("phone", m))],
 ];
 
+const SECRET_KEY = /^(?:(?:user|full|real|display)[_-]?name|name|pass(?:word|wd|code)?|pin|otp|(?:access|refresh|id|auth|session|api|client|private|x-api)?[_-]?(?:token|secret|key)|authorization|cookie|session[_-]?id|phone|email)$/i;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}(?:[T ][\d:.]+(?:Z|[+-]\d{2}:?\d{2})?)?$/;
 // 只保留純字母的枚舉值（active、PENDING_REVIEW）；帶數字的可能是令牌或編號
 const ENUM_RE = /^(?:[a-z]+(?:[_-][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)$/;
@@ -21,25 +22,37 @@ const ENUM_RE = /^(?:[a-z]+(?:[_-][a-z]+)*|[A-Z]+(?:_[A-Z]+)*)$/;
 const QUOTED_ATTR_RE = /(\b[\w-]+=)("(?:[^"\\\n]|\\.)*")/g;
 
 export function maskPatterns(faker: Faker, text: string): string {
-	return PATTERNS.reduce((out, [re, fn]) => out.replace(re, (match, ...groups) => fn(faker, match, ...(groups as string[]))), text);
+	const filtered = PATTERNS.reduce((out, [re, fn]) => out.replace(re, (match, ...groups) => fn(faker, match, ...(groups as string[]))), text);
+	// 限定欄位字數，避免大型無換行輸出使正則反覆回溯。
+	return filtered.replace(/(["']?)\b([\w-]{1,48})\1([ \t]*[:=][ \t]*)("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|(?:Bearer[ \t]+)?[^\s,}\]]+)/gi,
+		(match, quote: string, key: string, sep: string) => SECRET_KEY.test(key) && (quote || !/^(?:name|key)$/i.test(key))
+			? quote + key + quote + sep + '"***"' : match);
 }
 
 /** 文本裡若含 JSON，就把 JSON 的值整欄換假；其餘部分把 key="值" 換假，再做格式識別。 */
 export function maskStructured(faker: Faker, text: string, stars: Stars): string {
 	const loose = (part: string) => maskPatterns(faker, maskAttributes(faker, part, stars));
-	const start = text.search(/[[{]/);
-	const end = Math.max(text.lastIndexOf("}"), text.lastIndexOf("]"));
-	if (start < 0 || end <= start) return loose(text);
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(text.slice(start, end + 1));
-	} catch {
-		return loose(text);
+	// 分別處理有前綴的回應、多行 JSON 和連續 JSON。敏感欄位不因解析失敗而原樣傳出。
+	let out = "", from = 0, start = -1, depth = 0, quoted = false;
+	for (let i = 0; i < text.length; i++) {
+		const c = text[i];
+		if (quoted) {
+			if (c === "\\") i++;
+			else if (c === '"') quoted = false;
+		} else if (c === "{" || c === "[") {
+			if (depth++ === 0) start = i;
+		} else if (depth && c === '"') {
+			quoted = true;
+		} else if (depth && (c === "}" || c === "]") && --depth === 0) {
+			const block = text.slice(start, i + 1);
+			let parsed: unknown;
+			try { parsed = JSON.parse(block); }
+			catch { continue; }
+			out += loose(text.slice(from, start)) + JSON.stringify(maskJson(faker, parsed, stars), null, block.includes("\n") ? 2 : 0);
+			from = i + 1;
+		}
 	}
-	const json = text.slice(start, end + 1).includes("\n")
-		? JSON.stringify(maskJson(faker, parsed, stars), null, 2)
-		: JSON.stringify(maskJson(faker, parsed, stars));
-	return loose(text.slice(0, start)) + json + loose(text.slice(end + 1));
+	return out + loose(text.slice(from));
 }
 
 function maskAttributes(faker: Faker, text: string, stars: Stars): string {
@@ -50,14 +63,14 @@ function maskAttributes(faker: Faker, text: string, stars: Stars): string {
 		} catch {
 			return head + JSON.stringify(faker.text(quoted.slice(1, -1), stars));
 		}
-		return head + JSON.stringify(maskJson(faker, value, stars));
+		return head + JSON.stringify(SECRET_KEY.test(head.slice(0,-1)) ? "***" : maskJson(faker, value, stars));
 	});
 }
 
 function maskJson(faker: Faker, value: unknown, stars: Stars): unknown {
 	if (Array.isArray(value)) return value.map(item => maskJson(faker, item, stars));
 	if (typeof value === "object" && value !== null) {
-		return Object.fromEntries(Object.entries(value).map(([k, v]) => [maskPatterns(faker, k), maskJson(faker, v, stars)]));
+		return Object.fromEntries(Object.entries(value).map(([k, v]) => [maskPatterns(faker, k), SECRET_KEY.test(k) ? "***" : maskJson(faker, v, stars)]));
 	}
 	if (typeof value === "number") return Number.isSafeInteger(value) && Math.abs(value) >= 10_000 ? faker.id("auto", value) : value;
 	if (typeof value !== "string" || value === "" || DATE_RE.test(value)) return value;

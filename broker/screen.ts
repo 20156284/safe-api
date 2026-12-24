@@ -24,10 +24,7 @@ export interface ScreenElement {
 	y: number;
 	w: number;
 	h: number;
-	/** 脫敏時只給字數 */
 	chars?: number;
-	text?: string;
-	value?: string;
 	key?: string;
 	state?: string[];
 }
@@ -76,10 +73,6 @@ const ANDROID_ROLES: Record<string, string> = {
 	ListView: "list",
 	ScrollView: "scroll",
 };
-const CODE_NAME = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
-// 開發者寫的 accessibility ID：純 ASCII 代碼名，不含長數字串；與可見文字相同時視為文案，丟掉
-const SAFE_KEY = /^[A-Za-z][A-Za-z0-9_.:/-]{0,79}$/;
-const LONG_DIGITS = /\d{5,}/;
 
 export function parseElements(output: string): RawElement[] {
 	if (!output.startsWith(LIST_PREFIX)) throw new SafeError("MOBILE_PARSE_FAILED");
@@ -118,17 +111,73 @@ export function fingerprint(app: string, elements: RawElement[]): string {
 	return createHash("sha256").update(JSON.stringify([app, elements])).digest("hex");
 }
 
-/** 同一個元素：類型、文字、標識和位置都沒變；選中、焦點等狀態變了不算 */
-export function sameElement(a: RawElement, b: RawElement): boolean {
-	const identity = ({ type, text, label, name, identifier, rect }: RawElement) => JSON.stringify([type, text, label, name, identifier, rect]);
-	return identity(a) === identity(b);
+/** MCP raw 只在本機解析。不要把原始節點或解析例外送入會話。 */
+export function androidElements(output: string, appId: string): RawElement[] {
+	let tree: unknown;
+	try { tree = JSON.parse(output); } catch { throw new SafeError("UI_TREE_UNAVAILABLE"); }
+	if (!isObject(tree) || !Array.isArray(tree.hierarchy) || !tree.hierarchy.length)
+		throw new SafeError("UI_TREE_UNAVAILABLE");
+	const results: RawElement[] = [];
+	function visit(node: unknown) {
+		if (!isObject(node) || node.visible === false) return;
+		const input = node.editable === true || node.class === "android.widget.EditText";
+		if (node.rect && (input || node.text || node.hint || node["content-desc"] || (node["resource-id"] && node["resource-id"] !== "android:id/content") || node.checkable || node.clickable)) {
+			const el = toRaw({
+				type: input ? "android.widget.EditText" : node.class,
+				coordinates: node.rect, text: node.text, label: node["content-desc"],
+				name: node.hint, identifier: node["resource-id"], focused: node.focused,
+				checked: node.checked, selected: node.selected,
+				enabled: input ? node.enabled === true && node.visible === true && node.editable !== false : node.enabled,
+			});
+			if (visible(el)) results.push(el);
+		}
+		if (Array.isArray(node.children)) node.children.forEach(visit);
+	}
+	// --full 也包含狀態列、鍵盤和別的應用。只選一個有本 App 證據的視窗。
+	function ownsWindow(root: unknown) {
+		if (!isObject(root) || root.visible === false) return false;
+		const scan: unknown[] = [root];
+		let app = false;
+		let content = false;
+		let foreign = false;
+		while (scan.length) {
+			const n = scan.pop();
+			if (!isObject(n)) continue;
+			const id = n["resource-id"];
+			if (id === "android:id/content") content = true;
+			if (typeof id === "string" && id.includes(":")) {
+				if (id.startsWith(appId + ":")) app = true;
+				else if (!id.startsWith("android:")) foreign = true;
+			}
+			if (Array.isArray(n.children)) for (const child of n.children) scan.push(child);
+		}
+		return app || (content && !foreign);
+	}
+	const windows = tree.hierarchy.filter(ownsWindow);
+	if (windows.length !== 1) throw new SafeError("APP_WINDOW_UNCONFIRMED");
+	visit(windows[0]);
+	return results;
 }
 
-export function buildScreen(app: string, raw: RawElement[], masked: boolean): Screen {
-	const token = randomBytes(3).toString("hex");
+function visible(el: RawElement): boolean {
+	const { x, y, width, height } = el.rect;
+	return width > 0 && height > 0 && x + width / 2 >= 0 && y + height / 2 >= 0;
+}
+
+// 內容、位置或狀態改變都要重新選取，防止勾選後被反向點掉。
+export function sameElement(a: RawElement, b: RawElement): boolean {
+	return JSON.stringify(a) === JSON.stringify(b);
+}
+
+export function buildScreen(raw: RawElement[]): Screen {
+	const token = randomBytes(12).toString("hex");
 	const targets = new Map<string, RawElement>();
+	const keys = new Map<string, string>();
+	for (const el of raw) {
+		if (el.identifier && !keys.has(el.identifier)) keys.set(el.identifier, "k" + (keys.size + 1));
+	}
 	const elements = raw
-		.filter(el => el.rect.width > 0 && el.rect.height > 0)
+		.filter(visible)
 		.map((el, i): ScreenElement => {
 			const id = `${token}.${i + 1}`;
 			targets.set(id, el);
@@ -148,9 +197,8 @@ export function buildScreen(app: string, raw: RawElement[], masked: boolean): Sc
 				w: el.rect.width,
 				h: el.rect.height,
 				// 輸入框連字數都不給：Android EditText 的 text 就是用戶輸入
-				...(masked
-					? { chars: shown && elementRole !== "input" ? [...shown].length : undefined, key: safeKey(el) }
-					: { text: shown, value: el.value, key: el.identifier }),
+				chars: shown && elementRole !== "input" && elementRole !== "other" ? [...shown].length : undefined,
+				key: el.identifier ? keys.get(el.identifier) : undefined,
 				...(state.length ? { state } : {}),
 			};
 		});
@@ -160,13 +208,7 @@ export function buildScreen(app: string, raw: RawElement[], masked: boolean): Sc
 function role(type: string): string {
 	const short = type.slice(type.lastIndexOf(".") + 1);
 	const mapped = (type.includes(".") ? ANDROID_ROLES : IOS_ROLES)[short];
-	return mapped ?? (CODE_NAME.test(short) ? short : "other");
-}
-
-function safeKey(el: RawElement): string | undefined {
-	const key = el.identifier;
-	if (!key || !SAFE_KEY.test(key) || LONG_DIGITS.test(key)) return undefined;
-	return [el.text, el.label, el.name, el.value].includes(key) ? undefined : key;
+	return typeof mapped === "string" ? mapped : "other";
 }
 
 /**
@@ -174,21 +216,24 @@ function safeKey(el: RawElement): string | undefined {
  * 文字先整段比對，沒有再比對各行：Flutter 合併語義後標籤是「我的\n第 5 个标签，共 5 个」這樣多行。
  * 角色加序號按 screen 給出的順序數，和工人看到的一致；彈窗疊在頁面上，關閉鈕常是倒數第一個，用 -1。
  */
-export function findCenter(raw: RawElement[], target: TapTarget): { x: number; y: number } | undefined {
+export function findTarget(raw: RawElement[], target: TapTarget): RawElement | undefined {
+	const candidates = raw.filter(visible);
+	let matches: RawElement[];
 	if ("identifier" in target) {
-		const el = raw.find(e => e.identifier === target.identifier);
-		return el && center(el);
-	}
-	if ("role" in target) {
-		const el = raw
-			.filter(e => e.rect.width > 0 && e.rect.height > 0 && role(e.type) === target.role)
+		matches = candidates.filter(e => e.identifier === target.identifier);
+	} else if ("role" in target) {
+		// 舊別名可在本機以原生類型定位。未列入公開角色的字串仍不回傳。
+		const el = candidates.filter(e => role(e.type) === target.role || e.type.split(".").at(-1) === target.role)
 			.at(target.index > 0 ? target.index - 1 : target.index);
-		return el && center(el);
+		matches = el ? [el] : [];
+	} else {
+		const texts = (e: RawElement) => [e.text, e.label, e.name];
+		matches = candidates.filter(e => texts(e).includes(target.text));
+		if (!matches.length) matches = candidates.filter(e => texts(e).some(t => t?.split("\n").includes(target.text)));
 	}
-	const texts = (e: RawElement) => [e.text, e.label, e.name].filter((t): t is string => typeof t === "string");
-	const el =
-		raw.find(e => texts(e).includes(target.text)) ?? raw.find(e => texts(e).some(t => t.split("\n").includes(target.text)));
-	return el && center(el);
+	if (matches.length > 1) throw new SafeError("AMBIGUOUS_TARGET");
+	if (matches[0] && !matches[0].enabled) throw new SafeError("DISABLED");
+	return matches[0];
 }
 
 export function center({ rect }: RawElement): { x: number; y: number } {

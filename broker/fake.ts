@@ -61,7 +61,7 @@ export class Faker {
 			if (/\d/.test(ch)) return stream.pick(DIGITS);
 			if (/[a-z]/.test(ch)) return stream.pick(LOWER);
 			if (/[A-Z]/.test(ch)) return stream.pick(UPPER);
-			return ch;
+			return /[-._:]/.test(ch) ? ch : stream.pick(HAN_POOL);
 		}).join("");
 	}
 

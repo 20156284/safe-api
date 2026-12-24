@@ -81,8 +81,13 @@ export function applyPlan(plan: FieldPlan, faker: Faker, body: unknown): { data:
 			return value.map(item => visit(item, itemPath));
 		}
 		if (!isObject(value)) throw new SafeError("MASK_TYPE", path || "<root>");
-		const out: Record<string, unknown> = {};
+		const out: Record<string, unknown> = Object.create(null);
 		for (const [key, child] of Object.entries(value)) {
+			if (!key || /[.\[\]]/.test(key)) {
+				if (plan.unknownFields === "error") throw new SafeError("MASK_UNKNOWN_FIELD");
+				dropped++;
+				continue;
+			}
 			const childPath = path ? `${path}.${key}` : key;
 			const childRule = plan.rules.get(childPath);
 			if (childRule?.kind === "drop") continue;

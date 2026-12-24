@@ -89,9 +89,9 @@ function parseEndpoint(name: string, ep: unknown, defaults: Record<string, unkno
 		auth = { header: a.header as string | undefined, query: a.query as string | undefined, prefix: (a.prefix as string) ?? "", secret: a.secret as string };
 	}
 
-	const query: Record<string, QuerySpec> = {};
+	const query: Record<string, QuerySpec> = Object.create(null);
 	for (const [key, spec] of Object.entries(isObject(ep.query) ? ep.query : {})) {
-		if (!isObject(spec) || !QUERY_TYPES[spec.type as string]) throw new SafeError("CONFIG_INVALID", `${where}.query.${key}`);
+		if (!isObject(spec) || typeof spec.type !== "string" || !Object.hasOwn(QUERY_TYPES, spec.type)) throw new SafeError("CONFIG_INVALID", `${where}.query.${key}`);
 		if (auth?.query === key) throw new SafeError("CONFIG_INVALID", `${where}.query.${key} collides with auth`);
 		query[key] = spec as unknown as QuerySpec;
 	}
@@ -116,7 +116,7 @@ export function buildQuery(ep: Endpoint, input: unknown): URLSearchParams {
 	if (input !== undefined && !isObject(input)) throw new SafeError("QUERY_INVALID", "query must be an object");
 	const given = (input ?? {}) as Record<string, unknown>;
 	for (const key of Object.keys(given)) {
-		if (!(key in ep.query)) throw new SafeError("QUERY_NOT_ALLOWED", key);
+		if (!Object.hasOwn(ep.query, key)) throw new SafeError("QUERY_NOT_ALLOWED", key);
 	}
 	const params = new URLSearchParams();
 	for (const [key, spec] of Object.entries(ep.query)) {

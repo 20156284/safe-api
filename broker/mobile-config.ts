@@ -52,6 +52,10 @@ export async function loadMobileConfig(path: string): Promise<MobileConfig> {
 	} catch {
 		throw new SafeError("CONFIG_INVALID");
 	}
+	return parseMobileConfig(raw);
+}
+
+export function parseMobileConfig(raw: unknown): MobileConfig {
 	if (!isObject(raw) || !isObject(raw.devices) || !isObject(raw.apps)) throw new SafeError("CONFIG_INVALID");
 	const { devices } = raw;
 	const apps = new Map<string, AppTargets>();
@@ -89,9 +93,9 @@ function parseStep(step: unknown, where: string): AliasStep {
 	if (isObject(step.tap)) {
 		const { identifier, text, role, index } = step.tap;
 		const optional = step.optional === true;
-		if (typeof identifier === "string") return { tap: { identifier }, optional };
-		if (typeof text === "string") return { tap: { text }, optional };
-		if (typeof role === "string" && Number.isInteger(index) && index !== 0) return { tap: { role, index: index as number }, optional };
+		if (typeof identifier === "string" && identifier.length) return { tap: { identifier }, optional };
+		if (typeof text === "string" && text.length) return { tap: { text }, optional };
+		if (typeof role === "string" && role.length && Number.isInteger(index) && index !== 0) return { tap: { role, index: index as number }, optional };
 	}
 	throw new SafeError("CONFIG_INVALID", where);
 }

@@ -1,7 +1,7 @@
 import { dirname, join } from "node:path";
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { registerMobile } from "./mobile";
-import { isOn, setOn } from "./state";
+import { isOn, setOn, tempEnv } from "./state";
 
 const BROKER_DIR = join(dirname(import.meta.dir), "broker");
 const HARD_TIMEOUT_MS = 120_000;
@@ -30,10 +30,11 @@ type BrokerReply =
 	| { ok: false; error: string };
 
 /** broker 跑在獨立進程：OMP 只拿到它脫敏後的 stdout，stderr 丟棄，環境變量只給最小集合。 */
-export async function runBroker(request: object, signal: AbortSignal | undefined): Promise<BrokerReply> {
+export async function runBroker(request: object, signal: AbortSignal | undefined, cwd = process.cwd()): Promise<BrokerReply> {
 	const bun = Bun.which("bun");
 	if (!bun) throw new Error("safe_api: bun not found");
 	const env: Record<string, string> = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin", HOME: process.env.HOME ?? "" };
+	Object.assign(env, await tempEnv(cwd));
 	if (process.env.SAFE_API_CONFIG) env.SAFE_API_CONFIG = process.env.SAFE_API_CONFIG;
 	const proc = Bun.spawn([bun, "--no-env-file", join(BROKER_DIR, "main.ts")], {
 		cwd: BROKER_DIR,
@@ -85,10 +86,10 @@ export default function (pi: ExtensionAPI) {
 				.optional(),
 		}),
 		approval: "read",
-		async execute(_toolCallId, params: Params, signal): Promise<{ content: { type: "text"; text: string }[]; details: Details }> {
+		async execute(_toolCallId, params: Params, signal, _onUpdate, ctx): Promise<{ content: { type: "text"; text: string }[]; details: Details }> {
 			const reply = await runBroker(
 				params.endpoint ? { op: "call", endpoint: params.endpoint, query: params.query } : { op: "list" },
-				signal,
+				signal, ctx.cwd,
 			);
 			if (!reply.ok) throw new Error(`safe_api: ${reply.error}`);
 			if ("endpoints" in reply) {
@@ -135,7 +136,7 @@ export default function (pi: ExtensionAPI) {
 			if (choice !== "on" && choice !== "off" && choice !== "status") {
 				const picked = await ctx.ui.select(`本專案脫敏：目前${current ? "開啟" : "關閉"}`, [
 					{ label: "on", description: "開啟：工具回來的資料先脫敏再交給模型" },
-					{ label: "off", description: "關閉：工具結果原樣交給模型" },
+					{ label: "off", description: "關閉一般過濾，safe_mobile 與 safe_api 仍脫敏" },
 				]);
 				if (!picked) return;
 				choice = picked;
@@ -148,31 +149,46 @@ export default function (pi: ExtensionAPI) {
 
 	// 開啟時：工具結果在進入模型上下文和會話記錄之前，交給 broker 進程脫敏；失敗就整段隱藏
 	pi.on("tool_result", async (event, ctx) => {
-		if (SKIP_TOOLS[event.toolName] || !(await isOn(ctx.cwd))) return;
-		const input = JSON.stringify(event.input ?? {});
-		const structured = FILE_TOOLS[event.toolName]
-			? /"path":"https?:\/\//.test(input)
-			: event.toolName === "bash" || event.toolName === "eval"
-				? NETWORK_HINT.test(input)
-				: true;
-		const texts = event.content.flatMap(block => (block.type === "text" ? [block.text] : []));
-		const reply = texts.length ? await runBroker({ op: "mask", texts, structured }, undefined).catch(() => undefined) : undefined;
-		if (texts.length && !(reply?.ok && "texts" in reply)) {
+		if (Object.hasOwn(SKIP_TOOLS, event.toolName)) return;
+		const hidden = () => ({
+			content: [{ type: "text" as const, text: "[ompsafe] 脫敏失敗，結果已隱藏" }],
+			details: { ompsafe: "hidden" },
+			isError: true,
+		});
+		const controller = new AbortController();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const mask = async () => {
+			if (!(await isOn(ctx.cwd))) return;
+			const input = JSON.stringify(event.input ?? {});
+			const structured = Object.hasOwn(FILE_TOOLS, event.toolName)
+				? /"path":"https?:\/\//.test(input)
+				: event.toolName === "bash" || event.toolName === "eval" ? NETWORK_HINT.test(input) : true;
+			const texts = event.content.flatMap(block => block.type === "text" ? [block.text] : []);
+			let masked: string[] = [];
+			if (texts.length) {
+				const reply = await runBroker({ op: "mask", texts, structured }, controller.signal, ctx.cwd);
+				if (!reply.ok || !("texts" in reply) || !Array.isArray(reply.texts) ||
+					reply.texts.length !== texts.length || reply.texts.some(v => typeof v !== "string")) return hidden();
+				masked = reply.texts;
+			}
+			let index = 0;
 			return {
-				content: [{ type: "text", text: `[ompsafe] 脫敏失敗，結果已隱藏（${reply && !reply.ok ? reply.error : "BROKER_FAILED"}）` }],
-				details: { ompsafe: "hidden" },
-				isError: true,
+				content: event.content.map(block => ({
+					type: "text" as const,
+					text: block.type === "text" ? masked[index++] : "[ompsafe] 已移除非文字結果",
+				})),
+				details: { ompsafe: "masked" },
 			};
-		}
-		const masked = reply && "texts" in reply ? reply.texts : [];
-		let next = 0;
-		return {
-			content: event.content.map(block =>
-				block.type === "text"
-					? { type: "text" as const, text: masked[next++] }
-					: { type: "text" as const, text: "[ompsafe] 圖片已移除：脫敏開啟時不把截圖交給模型" },
-			),
-			details: { ompsafe: "masked" },
 		};
+		try {
+			// 在宿主的工具結果處理期限前回覆。出錯或逾時都不沿用原結果。
+			return await Promise.race([mask(), new Promise<ReturnType<typeof hidden>>(resolve => {
+				timer = setTimeout(() => { controller.abort(); resolve(hidden()); }, 12_000);
+			})]);
+		} catch {
+			return hidden();
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
 	});
 }

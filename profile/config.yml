@@ -41,3 +41,7 @@ disabledProviders:
   - omp-plugins
   - ssh-json
   - ssh-config
+
+# 隔離模式不提供自動問題回報工具。
+dev:
+  autoqa: false

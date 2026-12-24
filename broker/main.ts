@@ -19,7 +19,11 @@ async function handle(request: unknown): Promise<Reply> {
 	if (request.op === "list") {
 		return {
 			ok: true,
-			endpoints: [...config.endpoints.values()].map(ep => ({ name: ep.name, description: ep.description, query: ep.query })),
+			endpoints: [...config.endpoints.values()].map(ep => ({
+				name: ep.name, description: ep.description,
+				query: Object.fromEntries(Object.entries(ep.query).map(([key, spec]) =>
+					[key, { type: spec.type, required: spec.required === true }])),
+			})),
 		};
 	}
 	if (request.op === "mask") {
@@ -89,6 +93,6 @@ try {
 	reply = await handle(JSON.parse(await Bun.stdin.text()));
 } catch (error) {
 	// 非 SafeError 的訊息可能夾帶上游原文（如 JSON 解析片段），一律只回固定代碼
-	reply = { ok: false, error: error instanceof SafeError ? error.message : "INTERNAL" };
+	reply = { ok: false, error: error instanceof SafeError ? error.code : "INTERNAL" };
 }
 process.stdout.write(`${JSON.stringify(reply)}\n`);
