@@ -87,6 +87,15 @@ omp plugin upgrade safe-api                      # 之後隨時拉最新版
   - 脫敏失敗（配置或 pseudonym key 不可用）就隱藏整個結果，只回錯誤碼。
 - 前提：`~/.config/safe-api/config.json` 和鑰匙圈裡的 `pseudonym-key` 已就緒，否則開啟後所有工具結果都會被隱藏。
 
+Antigravity 與 Codex 共用開關
+
+- `bun --no-env-file /path/to/safe-api/bin/ompsafe.ts status` 從目前目錄讀取 OMP 的專案設定。只在使用者要求時把最後一個參數換成 `on` 或 `off`。不指定參數只查狀態。
+- 若沿用本機技能的路徑，將 `~/Agent/mcp/ompsafe.ts` 連到倉內的 `bin/ompsafe.ts`，將 `skills/ompsafe` 連到兩端的技能目錄。技能預設使用 Homebrew 的 Bun。OMP 與 Antigravity 用 `/ompsafe status`，Codex 用 `$ompsafe status`。
+- 啟用自動過濾需分別登記同步 `PostToolUse` 命令。請使用 Bun 與入口的絕對路徑，傳入 `--no-env-file`，在入口路徑後附上宿主參數。保留既有鉤子，勿覆蓋整份設定。
+- Codex 在 `~/.codex/hooks.json` 使用參數 `codex`，逾時 15 秒。透過 `/hooks` 審核命令後才會執行。支援的文字結果沿用 OMP 過濾器。內容改變時以攔截訊息傳回，程式碼模式可能顯示失敗，原動作可能已完成。
+- Antigravity 在 `~/.gemini/config/hooks.json` 使用參數 `agy`，匹配全部工具。此版鉤子沒有原始結果可供逐欄過濾。開啟時保留已登記的安全工具，整段隱藏其他工具結果。
+- 這些鉤子只處理宿主交給它們的回傳。直接呼叫、啟動失敗、逾時、本機輸出及歷史紀錄仍可能保留原文。處理敏感資料時優先使用從來源脫敏的安全工具。
+
 啟用與停用
 
 - `safe_api` + 隔離會話：在要工作的目錄下執行 `omp-safe`。

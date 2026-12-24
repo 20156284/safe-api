@@ -53,6 +53,21 @@ export async function runBroker(request: object, signal: AbortSignal | undefined
 	}
 }
 
+export async function maskToolTexts(
+	tool: string, args: unknown, texts: string[], cwd: string, signal: AbortSignal,
+): Promise<string[]> {
+	if (!texts.length) return [];
+	const input = JSON.stringify(args ?? {});
+	const structured = Object.hasOwn(FILE_TOOLS, tool)
+		? /"path":"https?:\/\//.test(input)
+		: tool === "bash" || tool === "eval" ? NETWORK_HINT.test(input) : true;
+	const reply = await runBroker({ op: "mask", texts, structured }, signal, cwd);
+	if (!reply.ok || !("texts" in reply) || !Array.isArray(reply.texts) ||
+		reply.texts.length !== texts.length || reply.texts.some(value => typeof value !== "string"))
+		throw new Error("MASK_FAILED");
+	return reply.texts;
+}
+
 interface Params {
 	endpoint?: string;
 	query?: Record<string, string | number | boolean>;
@@ -159,18 +174,8 @@ export default function (pi: ExtensionAPI) {
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const mask = async () => {
 			if (!(await isOn(ctx.cwd))) return;
-			const input = JSON.stringify(event.input ?? {});
-			const structured = Object.hasOwn(FILE_TOOLS, event.toolName)
-				? /"path":"https?:\/\//.test(input)
-				: event.toolName === "bash" || event.toolName === "eval" ? NETWORK_HINT.test(input) : true;
 			const texts = event.content.flatMap(block => block.type === "text" ? [block.text] : []);
-			let masked: string[] = [];
-			if (texts.length) {
-				const reply = await runBroker({ op: "mask", texts, structured }, controller.signal, ctx.cwd);
-				if (!reply.ok || !("texts" in reply) || !Array.isArray(reply.texts) ||
-					reply.texts.length !== texts.length || reply.texts.some(v => typeof v !== "string")) return hidden();
-				masked = reply.texts;
-			}
+			const masked = await maskToolTexts(event.toolName, event.input, texts, ctx.cwd, controller.signal);
 			let index = 0;
 			return {
 				content: event.content.map(block => ({
